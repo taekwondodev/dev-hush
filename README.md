@@ -21,6 +21,9 @@ git clone https://github.com/taekwondodev/dev-hush.git ~/.pi/agent/extensions/de
 
 - `/hush` toggles the presentation filter.
 - `Ctrl+Alt+C` is the existing keyboard shortcut, retained for muscle memory.
+- Final replies (completed, without tool calls) sit on a near-neutral grey just above the theme's user message background, with or without `/hush`.
+
+If you used the standalone `dev-final-reply-bg.ts` extension, delete it from `~/.pi/agent/extensions/`; dev-hush now draws the same background.
 
 ## Attribution
 

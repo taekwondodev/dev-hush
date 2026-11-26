@@ -170,6 +170,47 @@ assert.match(intermediate.render(100).join("\n"), /working through it/, "earlier
 tool.result = { isError: false };
 visibility.setHushPresentation(false);
 assert.notDeepEqual(tool.render(80), [], "disabling Hush restores successful tool output");
+
+// Final-reply background: zone markers stay in front of a grey just off userMessageBg.
+{
+  const tui = await import(`${piRoot}/../pi-tui/dist/index.js`);
+  const { getThemeByName } = await import(`${piRoot}/dist/modes/interactive/theme/theme.js`);
+  const background = await jiti.import("./lib/final-reply-background.ts");
+  let theme;
+  background.installFinalReplyBackground(() => theme);
+  background.installFinalReplyBackground(() => theme);
+  const expectedBg = (t, lift) => {
+    const { h, l } = tui.colorToOkhsl(t.colors.userMessageBg);
+    return tui.backgroundAnsi(tui.okhslColor(h, 0.08, l + lift), t.getColorMode());
+  };
+  const reply = new pi.AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" });
+  const withTools = new pi.AssistantMessageComponent({ role: "assistant", content: [
+    { type: "text", text: "checking" }, { type: "toolCall", id: "t", name: "bash", arguments: { command: "ls" } },
+  ], stopReason: "stop" });
+  const streaming = new pi.AssistantMessageComponent();
+  streaming.updateContent({ role: "assistant", content: [{ type: "text", text: "partial" }], stopReason: "stop" }, true);
+  const stock = reply.render(60);
+  const stockNonFinal = [withTools.render(60), streaming.render(60)];
+  assert.ok(stock.every((line) => !line.includes("\x1b[49m")), "the stock reply closes no background");
+  for (const [name, lift] of [["dark", 0.03], ["light", -0.03]]) {
+    theme = getThemeByName(name);
+    const bg = expectedBg(theme, lift);
+    const lines = reply.render(60);
+    assert.equal(lines.length, stock.length, "the background adds no lines");
+    for (const line of lines) {
+      const markers = /^(?:\x1b\]133;[ABC]\x07)*/.exec(line)[0];
+      assert.ok(line.slice(markers.length).startsWith(bg), `a ${name} final reply line starts with its background after the zone markers`);
+      assert.equal(line.indexOf("\x1b]133;", markers.length), -1, "no zone marker sits behind the background");
+      assert.ok(line.endsWith("\x1b[49m"), "the background is closed at the end of the line");
+      assert.equal(line.split("\x1b[49m").length, 2, "installing twice still wraps the render once");
+      assert.equal(tui.visibleWidth(line), 60, "the background spans the full width");
+    }
+    assert.ok(lines.some((line) => /^\x1b\]133;A\x07/.test(line)), "the rendered reply carries zone markers");
+  }
+  assert.deepEqual([withTools.render(60), streaming.render(60)], stockNonFinal, "only final replies get the background");
+  theme = undefined;
+  assert.deepEqual(reply.render(60), stock, "without a TUI theme the reply renders stock");
+}
 // Working scene: the backdrop lines Pi places, the actors the terminal holds as frames,
 // the loop, the terminal background, freeze/resume, and the widget. Cell size 9x18 renders
 // at 2x, so 40 columns is a 720x144 backdrop.

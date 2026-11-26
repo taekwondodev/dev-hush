@@ -14,11 +14,12 @@
 // removes, or reorders semantic input, tool execution, model context, session
 // storage, or export data; /export and /share render the complete stock
 // transcript.
-import { type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, type ExtensionUIContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import { installHushBuiltInToolShellLayout } from "./lib/built-in-tool-shells.ts";
 import { installHushCollapsedThinkingLayout } from "./lib/collapsed-thinking.ts";
 import { installHushDevWorkMessageLayout } from "./lib/dev-work-messages.ts";
+import { installFinalReplyBackground } from "./lib/final-reply-background.ts";
 import { loadHushPreference, persistHushPreference } from "./lib/preference.ts";
 import {
   hushPresentationIsActive,
@@ -57,6 +58,12 @@ export default function (pi: ExtensionAPI) {
   installHushPresentationAdapter("collapsed-thinking", installHushCollapsedThinkingLayout);
   installHushPresentationAdapter("built-in-tool-shells", installHushBuiltInToolShellLayout);
   installHushPresentationAdapter("dev-work-messages", installHushDevWorkMessageLayout);
+  // Read only between session_start and session_shutdown in TUI mode. Pi
+  // invalidates ctx right after shutdown, but the TUI can still render before
+  // the next session_start; reading ctx.ui from a stale ctx throws.
+  let finalReplyTheme: (() => Theme) | undefined;
+  installHushPresentationAdapter("final-reply-background", () =>
+    installFinalReplyBackground(() => finalReplyTheme?.()));
 
   let removeTerminalInputHandler: (() => void) | undefined;
   // One logical agent run, tracked from agent_start through agent_settled rather
@@ -95,6 +102,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("session_start", (_event, ctx) => {
+    finalReplyTheme = ctx.mode === "tui" ? () => ctx.ui.theme : undefined;
     setHushPresentation(loadHushPreference());
     setHushStockExportRendering(false);
     agentRunActive = false;
@@ -139,6 +147,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
+    finalReplyTheme = undefined;
     // Prototype hooks outlive extension unloading. Make their captured flags
     // inert before reload can omit or fail to load Hush. A restart removes hooks.
     setHushPresentation(false);
