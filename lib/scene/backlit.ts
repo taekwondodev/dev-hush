@@ -68,20 +68,27 @@ export function paintBacklitBackdrop(canvas: Canvas, bg: Rgb): void {
   const { width: W, height: H, data } = canvas;
   const horizon = HORIZON * H;
   const sunX = W * SUN_X;
-  canvas.vgrad(0, H, [[0, bg], [1, bg]]);
+  canvas.fillSolid(0, H, bg);
   // Low glow, then the disc, half sunk.
   p.circle(sunX, horizon, H * 0.5, mix(bg, LOVE, 0.5), { alpha: 0.35, soft: H * 1.1 });
   p.circle(sunX, horizon, H * 0.26, mix(GOLD, ROSE, 0.35));
   // A low skyline in barely-there ink, so the sun sets behind something.
   towers(p, { W, base: horizon, spacing: H * 0.75, minH: H * 0.08, maxH: H * 0.26, color: mix(bg, LOVE, 0.12), seed: 71 });
   // Everything below the horizon is the terminal again; the horizon glows only near the sun.
-  canvas.vgrad(horizon, H, [[0, bg], [1, bg]]);
+  canvas.fillSolid(horizon, H, bg);
   const line = Math.max(1, Math.round(H / 120));
   const glow = mix(GOLD, ROSE, 0.4);
+  const [bgR, bgG, bgB] = bg;
+  const [glR, glG, glB] = glow;
+  const invSpan = 1 / (W * 0.22);
   for (let y = Math.round(horizon); y < Math.round(horizon) + line && y < H; y += 1) {
-    for (let x = 0; x < W; x += 1) {
-      const k = Math.exp(-(((x - sunX) / (W * 0.22)) ** 2));
-      data.set(mix(bg, glow, 0.85 * k).map(Math.round), (y * W + x) * 3);
+    let o = y * W * 3;
+    for (let x = 0; x < W; x += 1, o += 3) {
+      const d = (x - sunX) * invSpan;
+      const t = 0.85 * Math.exp(-(d * d));
+      data[o] = Math.round(bgR + (glR - bgR) * t);
+      data[o + 1] = Math.round(bgG + (glG - bgG) * t);
+      data[o + 2] = Math.round(bgB + (glB - bgB) * t);
     }
   }
 }

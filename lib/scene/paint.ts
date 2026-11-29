@@ -98,6 +98,25 @@ export class Canvas {
     return out;
   }
 
+  /** Fill rows [y0, y1) with a solid opaque RGB colour. */
+  fillSolid(y0: number, y1: number, color: Rgb): void {
+    const top = clamp(Math.floor(y0), 0, this.height);
+    const bottom = clamp(Math.ceil(y1), 0, this.height);
+    if (top >= bottom) return;
+    const [r, g, b] = color;
+    const stride = this.width * 3;
+    let o = top * stride;
+    for (let x = 0; x < this.width; x += 1, o += 3) {
+      this.data[o] = r;
+      this.data[o + 1] = g;
+      this.data[o + 2] = b;
+    }
+    const firstRow = this.data.subarray(top * stride, (top + 1) * stride);
+    for (let y = top + 1; y < bottom; y += 1) {
+      this.data.set(firstRow, y * stride);
+    }
+  }
+
   /** Opaque vertical gradient over rows [y0, y1). Stops are [position 0..1, rgb]. */
   vgrad(y0: number, y1: number, stops: ReadonlyArray<readonly [number, Rgb]>): void {
     const top = clamp(Math.floor(y0), 0, this.height);
@@ -118,7 +137,7 @@ export class Canvas {
     }
   }
 
-  toPNG(level = 3): Buffer {
+  toPNG(level = 1): Buffer {
     const { width: w, height: h, data } = this;
     const stride = w * 3;
     const raw = Buffer.allocUnsafe((stride + 1) * h);
@@ -152,16 +171,26 @@ export class Canvas {
 }
 
 // Signed distance functions in local units (negative inside).
-export const sdCircle = (x: number, y: number, cx: number, cy: number, r: number): number => Math.hypot(x - cx, y - cy) - r;
+export const sdCircle = (x: number, y: number, cx: number, cy: number, r: number): number => {
+  const dx = x - cx;
+  const dy = y - cy;
+  return Math.sqrt(dx * dx + dy * dy) - r;
+};
 export const sdEllipse = (x: number, y: number, rx: number, ry: number): number => {
-  const k0 = Math.hypot(x / rx, y / ry);
-  const k1 = Math.hypot(x / (rx * rx), y / (ry * ry));
+  const x0 = x / rx;
+  const y0 = y / ry;
+  const k0 = Math.sqrt(x0 * x0 + y0 * y0);
+  const x1 = x0 / rx;
+  const y1 = y0 / ry;
+  const k1 = Math.sqrt(x1 * x1 + y1 * y1);
   return k1 === 0 ? -Math.min(rx, ry) : (k0 * (k0 - 1)) / k1;
 };
 const sdRoundRect = (x: number, y: number, cx: number, cy: number, hw: number, hh: number, r: number): number => {
   const qx = Math.abs(x - cx) - (hw - r);
   const qy = Math.abs(y - cy) - (hh - r);
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+  const ox = qx > 0 ? qx : 0;
+  const oy = qy > 0 ? qy : 0;
+  return Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0) - r;
 };
 const sdSegment = (x: number, y: number, ax: number, ay: number, bx: number, by: number): number => {
   const px = x - ax;
@@ -169,7 +198,9 @@ const sdSegment = (x: number, y: number, ax: number, ay: number, bx: number, by:
   const ex = bx - ax;
   const ey = by - ay;
   const h = clamp((px * ex + py * ey) / (ex * ex + ey * ey || 1), 0, 1);
-  return Math.hypot(px - ex * h, py - ey * h);
+  const dx = px - ex * h;
+  const dy = py - ey * h;
+  return Math.sqrt(dx * dx + dy * dy);
 };
 const sdPolygon = (x: number, y: number, v: ReadonlyArray<Point>): number => {
   let d = (x - v[0]![0]) ** 2 + (y - v[0]![1]) ** 2;
@@ -258,12 +289,20 @@ export class Painter {
     const [r, g, bl] = this.ink(color, accent);
     const base = alpha * this.style.opacity;
     const softPx = soft * scale;
+    const invDet = 1 / det;
+    const aInv = a * invDet;
+    const bInv = b * invDet;
+    const cInv = c * invDet;
+    const dInv = d * invDet;
     for (let py = py0; py < py1; py += 1) {
       const Y = py + 0.5 - f;
-      let o = (py * width + px0) * 3;
-      for (let px = px0; px < px1; px += 1, o += 3) {
+      const lxBase = -cInv * Y;
+      const lyBase = aInv * Y;
+      let idx = py * width + px0;
+      let o = idx * 3;
+      for (let px = px0; px < px1; px += 1, idx += 1, o += 3) {
         const X = px + 0.5 - e;
-        const dist = sdf((d * X - c * Y) / det, (a * Y - b * X) / det) * scale;
+        const dist = sdf(dInv * X + lxBase, lyBase - bInv * X) * scale;
         let cover: number;
         if (softPx > 0) {
           cover = dist <= 0 ? 1 : 1 - dist / softPx;
@@ -278,7 +317,7 @@ export class Painter {
         data[o] = data[o]! + (r - data[o]!) * k;
         data[o + 1] = data[o + 1]! + (g - data[o + 1]!) * k;
         data[o + 2] = data[o + 2]! + (bl - data[o + 2]!) * k;
-        if (coverage) coverage[o / 3] = coverage[o / 3]! + (255 - coverage[o / 3]!) * k;
+        if (coverage) coverage[idx] = coverage[idx]! + (255 - coverage[idx]!) * k;
       }
     }
   }
