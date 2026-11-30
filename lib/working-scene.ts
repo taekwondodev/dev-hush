@@ -390,7 +390,7 @@ export function createHushWorkingSceneWidget(
       scheduleTick();
     }, delay);
     // The animation must never keep Pi's process alive on its own.
-    timer.unref?.();
+    timer.unref();
   };
   scheduleTick();
 
@@ -403,8 +403,7 @@ export function createHushWorkingSceneWidget(
   };
   // Query once until known; re-query only when the terminal announces a colour scheme change.
   if (!animation.hasBackground()) queryColors();
-  const tuiWithScheme = tui as TUI & { onTerminalColorSchemeChange?: (listener: () => void) => () => void };
-  const unsubscribeColorScheme = tuiWithScheme.onTerminalColorSchemeChange?.(() => {
+  const unsubscribeColorScheme = tui.onTerminalColorSchemeChange(() => {
     if (!disposed) queryColors();
   });
 

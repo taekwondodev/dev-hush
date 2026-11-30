@@ -10,11 +10,8 @@ https://github.com/user-attachments/assets/051dd9a3-8a47-4166-ba55-a0036985b586
 
 - A terminal that supports the [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
 
-Clone directly into Pi's global extension directory:
-
 ```sh
-mkdir -p ~/.pi/agent/extensions
-git clone https://github.com/taekwondodev/dev-hush.git ~/.pi/agent/extensions/dev-hush
+pi install git:github.com/taekwondodev/dev-hush
 ```
 
 ## Use
@@ -22,8 +19,6 @@ git clone https://github.com/taekwondodev/dev-hush.git ~/.pi/agent/extensions/de
 - `/hush` toggles the presentation filter.
 - `Ctrl+Alt+C` is the existing keyboard shortcut, retained for muscle memory.
 - Final replies (completed, without tool calls) sit on a near-neutral grey just above the theme's user message background, with or without `/hush`.
-
-If you used the standalone `dev-final-reply-bg.ts` extension, delete it from `~/.pi/agent/extensions/`; dev-hush now draws the same background.
 
 ## Attribution
 

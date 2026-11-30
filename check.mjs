@@ -407,6 +407,7 @@ const fakeMainTui = (reply) => ({
   fullRedraws: 0,
   requestRender() { renderRequests += 1; },
   queryTerminalColors: async () => { colorQueries += 1; return reply; },
+  onTerminalColorSchemeChange: () => () => {},
   terminal: { write(data) { terminalWrites.push(data); } },
 });
 const fakeFullscreenTui = (reply, schemeListeners = new Set()) => ({
@@ -518,6 +519,7 @@ const deferredTui = () => {
       query.late = onLateReply;
       return new Promise((resolve) => { query.answer = resolve; });
     },
+    onTerminalColorSchemeChange: () => () => {},
     terminal: { write() {} },
   };
   return { tui, query };
@@ -567,17 +569,28 @@ try {
   assert.deepEqual([...extension.commands.keys()], ["hush"], "only /hush is registered");
   assert.ok(extension.shortcuts.has("ctrl+alt+c"), "the existing shortcut is retained");
   let hiddenThinkingLabel;
-  const ctx = { ui: {
+  let nonTuiUiCalls = 0;
+  const ctx = { mode: "tui", ui: {
     setWidget() {}, setWorkingVisible() {},
     setHiddenThinkingLabel(value) { hiddenThinkingLabel = value; },
     onTerminalInput() { return () => {}; },
     getToolsExpanded() { return false; }, setToolsExpanded() {},
+  } };
+  const nonTuiCtx = { mode: "print", ui: {
+    setWidget() { nonTuiUiCalls += 1; },
+    setWorkingVisible() { nonTuiUiCalls += 1; },
+    setHiddenThinkingLabel() { nonTuiUiCalls += 1; },
+    onTerminalInput() { nonTuiUiCalls += 1; return () => {}; },
   } };
   for (const handler of extension.handlers.get("session_start")) await handler({}, ctx);
   assert.equal(hiddenThinkingLabel, undefined, "a missing preference defaults to off");
   await extension.commands.get("hush").handler("", ctx);
   assert.equal(readFileSync(join(scratch, "dev-hush"), "utf8"), "on\n", "the new command persists the namespaced preference");
   assert.equal(hiddenThinkingLabel, "", "the new command enables the presentation filter");
+  for (const handler of extension.handlers.get("session_start")) await handler({}, nonTuiCtx);
+  for (const handler of extension.handlers.get("agent_start")) await handler({}, nonTuiCtx);
+  for (const handler of extension.handlers.get("agent_settled")) await handler({}, nonTuiCtx);
+  assert.equal(nonTuiUiCalls, 0, "non-TUI sessions skip Hush setup and working-scene updates");
   for (const handler of extension.handlers.get("session_start")) await handler({}, ctx);
   assert.equal(hiddenThinkingLabel, "", "a fresh session restores the persisted on state");
   await extension.commands.get("hush").handler("", ctx);

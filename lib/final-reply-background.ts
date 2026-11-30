@@ -13,9 +13,8 @@ type AssistantInternals = {
   isStreaming: boolean;
 };
 
-// Shared with the former standalone extension, so neither a reload nor a
-// leftover copy of that file wraps the render twice.
-const ORIGINAL_RENDER = Symbol.for("dev.final-reply-bg.original-render");
+// Keyed on the prototype so /reload does not wrap render twice.
+const ORIGINAL_RENDER = Symbol.for("dev-hush:final-reply-background");
 const SATURATION = 0.08;
 const LIGHTNESS_LIFT = 0.03;
 

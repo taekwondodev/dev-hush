@@ -17,23 +17,13 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import * as PiCodingAgent from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export const HUSH_PREFERENCE_FILE_NAME = "dev-hush";
 
-/**
- * Resolve Pi's agent directory through Pi's exported getAgentDir(), which
- * honors PI_CODING_AGENT_DIR and tilde expansion. If a future Pi stops
- * exporting it, fall back to the documented environment variable and default
- * path instead of failing.
- */
 export function hushAgentDir(): string {
-  if (typeof PiCodingAgent.getAgentDir === "function") return PiCodingAgent.getAgentDir();
-  const envDir = process.env.PI_CODING_AGENT_DIR?.trim();
-  if (envDir) return envDir;
-  return join(homedir(), ".pi", "agent");
+  return getAgentDir();
 }
 
 export function hushPreferencePath(): string {

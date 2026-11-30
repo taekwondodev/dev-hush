@@ -102,7 +102,11 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("session_start", (_event, ctx) => {
-    finalReplyTheme = ctx.mode === "tui" ? () => ctx.ui.theme : undefined;
+    if (ctx.mode !== "tui") {
+      finalReplyTheme = undefined;
+      return;
+    }
+    finalReplyTheme = () => ctx.ui.theme;
     setHushPresentation(loadHushPreference());
     setHushStockExportRendering(false);
     agentRunActive = false;
@@ -136,12 +140,14 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_start", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
     agentRunActive = true;
     applyWorkingPresentation(ctx.ui);
   });
 
   // agent_settled is emitted from a finally block, so it also covers abort and failure.
   pi.on("agent_settled", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
     agentRunActive = false;
     applyWorkingPresentation(ctx.ui);
   });
