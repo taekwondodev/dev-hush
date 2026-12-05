@@ -8,7 +8,9 @@ type MessageState = {
   message?: ConstructorParameters<typeof PiCustomMessageComponent>[0];
 };
 type MessagePatch = { hidesMessage: (message: MessageState["message"]) => boolean };
+type CachedWorkMessage = { width: number; details: unknown; lines: string[] };
 const HUSH_WORK_MESSAGES_PATCH = Symbol.for("dev-hush:dev-work-messages:child-failures-red-spaced");
+const EMPTY = Object.freeze([] as string[]) as string[];
 
 export function installHushDevWorkMessageLayout(): void {
   const registry = globalThis as typeof globalThis & { [key: symbol]: MessagePatch | undefined };
@@ -26,13 +28,21 @@ export function installHushDevWorkMessageLayout(): void {
   }
   const originalRender = CustomMessageComponent.prototype.render;
   const patch: MessagePatch = { hidesMessage };
+  const cache = new WeakMap<object, CachedWorkMessage>();
   CustomMessageComponent.prototype.render = function (width: number): string[] {
     const state = this as unknown as MessageState;
     if (!patch.hidesMessage(state.message)) return originalRender.call(this, width);
-    const failures = failedDevWorkOutcomeChildren(state.message?.details);
-    return failures.length > 0
+    const details = state.message?.details;
+    const cached = cache.get(this);
+    if (cached !== undefined && cached.details === details && cached.width === width) {
+      return cached.lines;
+    }
+    const failures = failedDevWorkOutcomeChildren(details);
+    const lines = failures.length > 0
       ? ["", ...new Text(hushChildFailureNotice(failures), 1, 0).render(width)]
-      : [];
+      : EMPTY;
+    cache.set(this, { width, details, lines });
+    return lines;
   };
   registry[HUSH_WORK_MESSAGES_PATCH] = patch;
 }

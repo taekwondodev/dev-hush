@@ -136,17 +136,33 @@ const outcome = (items) => ({ role: "custom", customType: "dev/work-result", dis
   content: "Work results: verify against files or test output. Keep user approval steps; report remaining checkouts.\n" + JSON.stringify(items.map(({ id, kind, status, error }) => ({ id, kind, status, error }))),
   details: { attempts: items.map((item) => item.id), children: items.map(({ id, kind }) => ({ id, kind, startedAt: 0 })), outcomes: items }, timestamp: Date.now() });
 const childRow = new pi.CustomMessageComponent(outcome([childFailure]));
-assert.match(childRow.render(100).join("\n"), /\x1b\[31mChild failed:/, "failed children are red");
-assert.equal(childRow.render(100)[0], "", "child notices add a blank row before the error");
-assert.match(childRow.render(100).join("\n"), /12345678/, "child failure identifies the attempt");
-assert.match(childRow.render(100).join("\n"), /Use \/hush to show details/, "child failures point to the renamed command");
-assert.doesNotMatch(childRow.render(100).join("\n"), /raw child error|raw script output/, "child notices do not expose logs");
+const childNoticeLines = childRow.render(100);
+assert.strictEqual(childRow.render(100), childNoticeLines, "unchanged child failure notices preserve array identity");
+assert.match(childNoticeLines.join("\n"), /\x1b\[31mChild failed:/, "failed children are red");
+assert.equal(childNoticeLines[0], "", "child notices add a blank row before the error");
+assert.match(childNoticeLines.join("\n"), /12345678/, "child failure identifies the attempt");
+assert.match(childNoticeLines.join("\n"), /Use \/hush to show details/, "child failures point to the renamed command");
+assert.doesNotMatch(childNoticeLines.join("\n"), /raw child error|raw script output/, "child notices do not expose logs");
+const wrappedChildNotice = childRow.render(30);
+assert.notStrictEqual(wrappedChildNotice, childNoticeLines, "child failure notices re-wrap when width changes");
+assert.ok(wrappedChildNotice.length > childNoticeLines.length, "narrow width wraps child failure notices onto more lines");
+assert.strictEqual(childRow.render(30), wrappedChildNotice, "re-wrapped child failure notices cache at the new width");
+const childId2 = "abcdefab-1234-1234-1234-123456789abc";
+const updatedOutcome = new pi.CustomMessageComponent(outcome([childFailure]));
+const beforeOutcomeUpdate = updatedOutcome.render(100);
+updatedOutcome.message = outcome([{ ...childFailure, id: childId2 }]);
+const afterOutcomeUpdate = updatedOutcome.render(100);
+assert.notStrictEqual(afterOutcomeUpdate, beforeOutcomeUpdate, "updating outcome details invalidates cached notice");
+assert.match(afterOutcomeUpdate.join("\n"), /abcdefab/, "updated outcome notice reflects new details");
 for (const item of [
   { ...childFailure, kind: "process" },
   { ...childFailure, status: "completed" },
   { ...childFailure, status: "cancelled" },
 ]) {
-  assert.deepEqual(new pi.CustomMessageComponent(outcome([item])).render(100), [], "non-child-failure outcomes stay hidden");
+  const hiddenOutcome = new pi.CustomMessageComponent(outcome([item]));
+  const hiddenLines = hiddenOutcome.render(100);
+  assert.deepEqual(hiddenLines, [], "non-child-failure outcomes stay hidden");
+  assert.strictEqual(hiddenOutcome.render(100), hiddenLines, "hidden outcome rows preserve array identity");
 }
 visibility.setHushPresentation(false);
 assert.match(childRow.render(200).join("\n"), /12345678/, "disabling Hush restores the outcome message");
@@ -155,17 +171,29 @@ visibility.setHushPresentation(true);
 assert.deepEqual(new pi.CustomMessageComponent(contentOnly).render(100), [], "failures come from details, not model-visible content");
 visibility.setHushPresentation(false);
 visibility.setHushPresentation(true);
+assert.strictEqual(tool.render(80), tool.render(80), "hidden non-work tool rows preserve array identity");
 const workRow = new pi.ToolExecutionComponent("work", "inspect-child", {}, {}, undefined, { requestRender() {} }, process.cwd());
 workRow.updateResult({ content: [{ type: "text", text: JSON.stringify(childFailure) }], details: { kind: "run", run: childFailure }, isError: false });
-assert.match(workRow.render(100).join("\n"), /\x1b\[31mChild failed:/, "work results show failed children in red even when the tool succeeded");
-assert.equal(workRow.render(100)[0], "", "work failure notices add a blank row before the error");
-assert.doesNotMatch(workRow.render(100).join("\n"), /raw child error|raw script output/, "work result notices do not expose logs");
-workRow.updateResult({ content: [], details: { kind: "runs", runs: { records: [childFailure, { ...childFailure, kind: "process" }] } }, isError: false });
-assert.match(workRow.render(100).join("\n"), /Child failed:/, "work list summaries retain failed children");
+const workNoticeLines = workRow.render(100);
+assert.strictEqual(workRow.render(100), workNoticeLines, "unchanged work failure notices preserve array identity");
+assert.match(workNoticeLines.join("\n"), /\x1b\[31mChild failed:/, "work results show failed children in red even when the tool succeeded");
+assert.equal(workNoticeLines[0], "", "work failure notices add a blank row before the error");
+assert.doesNotMatch(workNoticeLines.join("\n"), /raw child error|raw script output/, "work result notices do not expose logs");
+const wrappedWorkNotice = workRow.render(30);
+assert.notStrictEqual(wrappedWorkNotice, workNoticeLines, "work failure notices re-wrap when width changes");
+assert.ok(wrappedWorkNotice.length > workNoticeLines.length, "narrow width wraps work failure notices onto more lines");
+assert.strictEqual(workRow.render(30), wrappedWorkNotice, "re-wrapped work failure notices cache at the new width");
+const beforeWorkDetailsUpdate = workRow.render(100);
+workRow.updateResult({ content: [], details: { kind: "runs", runs: { records: [{ ...childFailure, id: childId2 }, { ...childFailure, kind: "process" }] } }, isError: false });
+const workRunsLines = workRow.render(100);
+assert.notStrictEqual(workRunsLines, beforeWorkDetailsUpdate, "updating work details at the same width invalidates cached notice");
+assert.match(workRunsLines.join("\n"), /Child failed: abcdefab/, "work list summaries reflect updated failed children");
 workRow.updateResult({ content: [], details: { kind: "inspection", inspection: { run: childFailure, logs: [], record: {} } }, isError: false });
 assert.match(workRow.render(100).join("\n"), /Child failed:/, "an inspection of a failed child is flagged");
 workRow.updateResult({ content: [{ type: "text", text: JSON.stringify(childFailure) }], details: { kind: "log", log: { stream: "result", available: true, text: "" } }, isError: false });
-assert.deepEqual(workRow.render(100), [], "stream pages are not failures, whatever their text");
+const hiddenWorkLines = workRow.render(100);
+assert.deepEqual(hiddenWorkLines, [], "stream pages are not failures, whatever their text");
+assert.strictEqual(workRow.render(100), hiddenWorkLines, "hidden work rows preserve array identity");
 visibility.setHushStockExportRendering(true);
 assert.match(childRow.render(200).join("\n"), /raw child error/, "export restores full child outcome details");
 visibility.setHushStockExportRendering(false);
@@ -195,10 +223,16 @@ assert.notDeepEqual(tool.render(80), [], "disabling Hush restores successful too
   const stock = reply.render(60);
   const stockNonFinal = [withTools.render(60), streaming.render(60)];
   assert.ok(stock.every((line) => !line.includes("\x1b[49m")), "the stock reply closes no background");
+  let previousThemeLines;
   for (const [name, lift] of [["dark", 0.03], ["light", -0.03]]) {
     theme = getThemeByName(name);
     const bg = expectedBg(theme, lift);
     const lines = reply.render(60);
+    assert.strictEqual(reply.render(60), lines, `unchanged ${name} final reply preserves array identity`);
+    if (previousThemeLines !== undefined) {
+      assert.notStrictEqual(lines, previousThemeLines, "switching theme invalidates the cached final reply");
+    }
+    previousThemeLines = lines;
     assert.equal(lines.length, stock.length, "the background adds no lines");
     for (const line of lines) {
       const markers = /^(?:\x1b\]133;[ABC]\x07)*/.exec(line)[0];
@@ -210,6 +244,17 @@ assert.notDeepEqual(tool.render(80), [], "disabling Hush restores successful too
     }
     assert.ok(lines.some((line) => /^\x1b\]133;A\x07/.test(line)), "the rendered reply carries zone markers");
   }
+  const widerLines = reply.render(80);
+  assert.notStrictEqual(widerLines, previousThemeLines, "changing width invalidates the cached final reply");
+  assert.strictEqual(reply.render(80), widerLines, "repeated renders at the new width preserve array identity");
+  assert.ok(widerLines.every((line) => tui.visibleWidth(line) === 80), "the resized background spans the new width");
+  const editable = new pi.AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: "first" }], stopReason: "stop" });
+  const beforeEdit = editable.render(60);
+  assert.strictEqual(editable.render(60), beforeEdit, "unchanged editable final reply preserves array identity");
+  editable.updateContent({ role: "assistant", content: [{ type: "text", text: "second" }], stopReason: "stop" }, false);
+  const afterEdit = editable.render(60);
+  assert.notStrictEqual(afterEdit, beforeEdit, "updating message content invalidates the cached final reply");
+  assert.match(afterEdit.join("\n"), /second/, "updated final reply renders new content");
   assert.deepEqual([withTools.render(60), streaming.render(60)], stockNonFinal, "only final replies get the background");
   theme = undefined;
   assert.deepEqual(reply.render(60), stock, "without a TUI theme the reply renders stock");
@@ -376,6 +421,7 @@ for (const actor of backlit.BACKLIT_ACTORS) {
     backlit.paintBacklitActor(other, actor, t + backlit.BACKLIT_PERIOD_S, 720, 144);
     assert.ok(Buffer.from(sprite.data).equals(Buffer.from(other.data)), `${actor}'s pose repeats exactly one loop later`);
     assert.ok(Math.abs(backlit.backlitActorX(actor, t, 720, 144) - backlit.backlitActorX(actor, t + backlit.BACKLIT_PERIOD_S, 720, 144)) < 1e-6, `${actor} stands where it stood one loop earlier`);
+    assert.equal(backlit.backlitActorPositions(t, 720, 144)[actor], backlit.backlitActorX(actor, t, 720, 144), `${actor} batch position matches single-actor x`);
   }
   // Painting on the terminal background directly, against the sprite laid over it as the terminal does.
   const direct = new Canvas(width, 144);

@@ -61,7 +61,7 @@ import {
   BACKLIT_ACTORS,
   BACKLIT_PERIOD_S,
   type BacklitActor,
-  backlitActorX,
+  backlitActorPositions,
   backlitSpriteWidth,
   paintBacklitActor,
   paintBacklitBackdrop,
@@ -223,7 +223,7 @@ export function createHushWorkingSceneAnimation(): HushWorkingSceneAnimation {
   };
 
   /** The commands that make `sprite` show the loop's `tick` on `on`. */
-  const show = (sprite: Sprite, tick: number, on: Band, layer: number): string => {
+  const show = (sprite: Sprite, tick: number, on: Band, layer: number, x: number): string => {
     const { actor, id, canvas, frames, cachedFull, cachedDelta } = sprite;
     const shifted = (tick + sprite.phaseOffset) % HUSH_WORKING_SCENE_LOOP_TICKS;
     const pose = Math.floor(shifted / sprite.ticksPerPose);
@@ -268,7 +268,7 @@ export function createHushWorkingSceneAnimation(): HushWorkingSceneAnimation {
       sprite.shown = frame;
     }
     // Where the sprite's left edge stands, as whole cells from the backdrop's and pixels into the next.
-    const left = Math.round(backlitActorX(actor, tick / TICKS_PER_SECOND, on.widthPx, on.heightPx) - canvas.width / 2);
+    const left = Math.round(x - canvas.width / 2);
     const cellPx = on.widthPx / on.width;
     const column = Math.floor(left / cellPx);
     const offset = Math.floor((left - column * cellPx) / on.pxPerPoint);
@@ -285,7 +285,12 @@ export function createHushWorkingSceneAnimation(): HushWorkingSceneAnimation {
       if (!active || !on) return undefined;
       ticks += 1;
       const tick = ticks % HUSH_WORKING_SCENE_LOOP_TICKS;
-      const commands = sprites.map((sprite, index) => show(sprite, tick, on, index + 1)).join("");
+      const positions = backlitActorPositions(tick / TICKS_PER_SECOND, on.widthPx, on.heightPx);
+      let commands = "";
+      for (let index = 0; index < sprites.length; index += 1) {
+        const sprite = sprites[index]!;
+        commands += show(sprite, tick, on, index + 1, positions[sprite.actor]);
+      }
       return commands ? `${SYNC_BEGIN}${commands}${SYNC_END}` : undefined;
     },
 

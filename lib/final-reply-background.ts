@@ -22,10 +22,37 @@ type Prototype = typeof AssistantMessageComponent.prototype & {
   [ORIGINAL_RENDER]?: (width: number) => string[];
 };
 
+type CachedFinalReply = {
+  source: string[];
+  width: number;
+  bg: string;
+  lines: string[];
+};
+
+let cachedBg: {
+  userMessageBg: Theme["colors"]["userMessageBg"];
+  appearance: Theme["appearance"];
+  colorMode: ReturnType<Theme["getColorMode"]>;
+  ansi: string;
+} | undefined;
+
 function finalReplyBackground(theme: Theme): string {
-  const { h, l } = colorToOkhsl(theme.colors.userMessageBg);
-  const lift = theme.appearance === "dark" ? LIGHTNESS_LIFT : -LIGHTNESS_LIFT;
-  return backgroundAnsi(okhslColor(h, SATURATION, l + lift), theme.getColorMode());
+  const userMessageBg = theme.colors.userMessageBg;
+  const appearance = theme.appearance;
+  const colorMode = theme.getColorMode();
+  if (
+    cachedBg !== undefined &&
+    cachedBg.userMessageBg === userMessageBg &&
+    cachedBg.appearance === appearance &&
+    cachedBg.colorMode === colorMode
+  ) {
+    return cachedBg.ansi;
+  }
+  const { h, l } = colorToOkhsl(userMessageBg);
+  const lift = appearance === "dark" ? LIGHTNESS_LIFT : -LIGHTNESS_LIFT;
+  const ansi = backgroundAnsi(okhslColor(h, SATURATION, l + lift), colorMode);
+  cachedBg = { userMessageBg, appearance, colorMode, ansi };
+  return ansi;
 }
 
 // Pi marks the first and last line of a message with OSC 133 zone markers, and
@@ -49,6 +76,7 @@ export function installFinalReplyBackground(currentTheme: () => Theme | undefine
   if (prototype === undefined || typeof original !== "function") {
     throw new Error("dev-hush requires Pi AssistantMessageComponent.render");
   }
+  const cache = new WeakMap<AssistantMessageComponent, CachedFinalReply>();
   prototype[ORIGINAL_RENDER] = original;
   prototype.render = function (this: AssistantMessageComponent, width: number): string[] {
     const lines = original.call(this, width);
@@ -58,6 +86,12 @@ export function installFinalReplyBackground(currentTheme: () => Theme | undefine
     if (theme === undefined) return lines;
 
     const bg = finalReplyBackground(theme);
-    return lines.map((line) => withBackground(line, width, bg));
+    const cached = cache.get(this);
+    if (cached !== undefined && cached.source === lines && cached.width === width && cached.bg === bg) {
+      return cached.lines;
+    }
+    const styled = lines.map((line) => withBackground(line, width, bg));
+    cache.set(this, { source: lines, width, bg, lines: styled });
+    return styled;
   };
 }

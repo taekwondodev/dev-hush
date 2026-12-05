@@ -127,6 +127,12 @@ function stage(t: number, W: number, H: number): { "wall-e": Stance; eve: Stance
   return { "wall-e": wall, eve, hop: 34 * meet };
 }
 
+/** Both actors' centre x at time `t` seconds, in pixels from the left of a W by H band. */
+export function backlitActorPositions(t: number, W: number, H: number): Record<BacklitActor, number> {
+  const s = stage(t, W, H);
+  return { "wall-e": s["wall-e"].x, eve: s.eve.x };
+}
+
 /** The x of an actor's centre at time `t` seconds, in pixels from the left of a W by H band. */
 export function backlitActorX(actor: BacklitActor, t: number, W: number, H: number): number {
   return stage(t, W, H)[actor].x;
