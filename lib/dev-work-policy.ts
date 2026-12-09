@@ -1,14 +1,39 @@
 // Failed agent children come from dev's `details`, never from model-visible content:
 // `work` results carry a WorkResult (an inspection holds its run under `run`), outcome
 // messages carry their full outcome entries.
+const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const failedAgents = (items: readonly unknown[]): string[] => [...new Set(items.flatMap((item) =>
-  record(item) && item.kind === "agent" && item.status === "failed" &&
-    typeof item.id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.id)
-    ? [item.id] : [],
-))];
+const failedAgents = (items: readonly unknown[]): string[] => {
+  let out: string[] | undefined;
+  let seen: Set<string> | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (
+      !record(item) ||
+      item.kind !== "agent" ||
+      item.status !== "failed" ||
+      typeof item.id !== "string" ||
+      !UUID_RE.test(item.id)
+    ) {
+      continue;
+    }
+    if (!out) {
+      out = [item.id];
+    } else if (out.length === 1) {
+      if (out[0] !== item.id) out.push(item.id);
+    } else {
+      if (!seen) seen = new Set(out);
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item.id);
+      }
+    }
+  }
+  return out ?? [];
+};
 
 export function failedDevWorkChildren(details: unknown): string[] {
   if (!record(details)) return [];

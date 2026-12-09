@@ -117,6 +117,11 @@ export default function (pi: ExtensionAPI) {
     redrawTranscript(ctx.ui);
     removeTerminalInputHandler?.();
     removeTerminalInputHandler = ctx.ui.onTerminalInput((data) => {
+      // Fullscreen mouse-motion tracking fires on every pointer move; skip before keybinding lookup.
+      if (data.charCodeAt(0) === 0x1b && data.charCodeAt(1) === 0x5b) {
+        const third = data.charCodeAt(2);
+        if (third === 0x3c || third === 0x4d) return;
+      }
       if (!getKeybindings().matches(data, "tui.input.submit")) return;
 
       const input = ctx.ui.getEditorText().trim();

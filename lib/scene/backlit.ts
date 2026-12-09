@@ -49,16 +49,27 @@ type Towers = { W: number; base: number; spacing: number; minH: number; maxH: nu
 /** A row of tower silhouettes with ragged tops along `base`, repeating every `spacing` px. */
 function towers(p: Painter, { W, base, spacing, minH, maxH, color, seed }: Towers): void {
   const last = Math.ceil(W / spacing) + 1;
+  const p0: [number, number] = [0, base + 2];
+  const p1: [number, number] = [0, base + 2];
+  const p2: [number, number] = [0, 0];
+  const p3: [number, number] = [0, 0];
+  const p4: [number, number] = [0, 0];
+  const pts = [p0, p1, p2, p3, p4] as const;
   for (let i = -1; i <= last; i += 1) {
     if (hash(seed + i * 3.1) < 0.12) continue;
     const width = spacing * lerp(0.45, 0.95, hash(seed + i * 5.7));
     const x = i * spacing + spacing * 0.3 * hash(seed + i * 1.3);
     const h = lerp(minH, maxH, hash(seed + i * 7.9));
     const tilt = (hash(seed + i * 2.2) - 0.5) * width * 0.25;
-    p.poly(
-      [[x, base + 2], [x + width, base + 2], [x + width, base - h + tilt], [x + width * 0.5, base - h - width * 0.06], [x, base - h - tilt]],
-      color,
-    );
+    p0[0] = x;
+    p1[0] = x + width;
+    p2[0] = x + width;
+    p2[1] = base - h + tilt;
+    p3[0] = x + width * 0.5;
+    p3[1] = base - h - width * 0.06;
+    p4[0] = x;
+    p4[1] = base - h - tilt;
+    p.poly(pts, color);
   }
 }
 
@@ -95,47 +106,73 @@ export function paintBacklitBackdrop(canvas: Canvas, bg: Rgb): void {
 
 type Stance = { x: number; travel: number; facing: number; squash: number };
 
+const LEG_S = BACKLIT_PERIOD_S / 2;
+const PHASE_SCALE = Math.PI / LEG_S;
+const EVE_TIME_OFFSET = LEG_S * 0.15;
+const WALL_E_TIME_OFFSET = EVE_TIME_OFFSET - CHASE_GAP_S;
+
+function actorXAt(time: number, margin: number, run: number): number {
+  const tt = ((time % BACKLIT_PERIOD_S) + BACKLIT_PERIOD_S) % BACKLIT_PERIOD_S;
+  return margin + run * (0.5 - 0.5 * Math.cos(PHASE_SCALE * tt));
+}
+
+function stanceAt(time: number, margin: number, run: number, invSN: number, stride: number): Stance {
+  const tt = ((time % BACKLIT_PERIOD_S) + BACKLIT_PERIOD_S) % BACKLIT_PERIOD_S;
+  const phase = PHASE_SCALE * tt;
+  const legs = Math.floor(tt / LEG_S);
+  const x = margin + run * (0.5 - 0.5 * Math.cos(phase));
+  const legStart = legs % 2 === 0 ? margin : margin + run;
+  const sin = Math.sin(phase);
+  return {
+    x,
+    travel: (legs * run + Math.abs(x - legStart)) * invSN * stride,
+    facing: sin >= 0 ? 1 : -1,
+    squash: 0.14 + 0.86 * Math.abs(sin) ** 0.6,
+  };
+}
+
 /** Both actors at time `t` seconds in a W by H band: where they stand and how high EVE hops. */
 function stage(t: number, W: number, H: number): { "wall-e": Stance; eve: Stance; hop: number } {
   const sN = nearScale(H);
-  const leg = BACKLIT_PERIOD_S / 2;
+  const invSN = 1 / sN;
   // The widest sprite still fits inside the band where the actors turn.
   const margin = backlitSpriteWidth("wall-e", H) / 2;
   const run = Math.max(0, W - 2 * margin);
   // WALL-E's body bobs with the distance covered. Stretch that distance by a hair so that a
   // cycle covers a whole number of bobs and the last pose leads into the first.
-  const lap = (2 * run) / sN;
+  const lap = 2 * run * invSN;
   const stride = lap > 0 ? (Math.max(1, Math.round(lap / WALL_E_BOB_LENGTH)) * WALL_E_BOB_LENGTH) / lap : 1;
-  const at = (time: number): Stance => {
-    const tt = ((time % BACKLIT_PERIOD_S) + BACKLIT_PERIOD_S) % BACKLIT_PERIOD_S;
-    const phase = (Math.PI * tt) / leg;
-    const legs = Math.floor(tt / leg);
-    const x = margin + run * (0.5 - 0.5 * Math.cos(phase));
-    const legStart = legs % 2 === 0 ? margin : margin + run;
-    const sin = Math.sin(phase);
-    return {
-      x,
-      travel: ((legs * run + Math.abs(x - legStart)) / sN) * stride,
-      facing: sin >= 0 ? 1 : -1,
-      squash: 0.14 + 0.86 * Math.abs(sin) ** 0.6,
-    };
-  };
-  const eve = at(t + leg * 0.15);
-  const wall = at(t + leg * 0.15 - CHASE_GAP_S);
+  const eve = stanceAt(t + EVE_TIME_OFFSET, margin, run, invSN, stride);
+  const wall = stanceAt(t + WALL_E_TIME_OFFSET, margin, run, invSN, stride);
   const apart = (eve.x - wall.x) / (46 * sN);
   const meet = eve.facing !== wall.facing ? Math.exp(-apart * apart) : 0;
   return { "wall-e": wall, eve, hop: 34 * meet };
 }
 
 /** Both actors' centre x at time `t` seconds, in pixels from the left of a W by H band. */
-export function backlitActorPositions(t: number, W: number, H: number): Record<BacklitActor, number> {
-  const s = stage(t, W, H);
-  return { "wall-e": s["wall-e"].x, eve: s.eve.x };
+export function backlitActorPositions(
+  t: number,
+  W: number,
+  H: number,
+  out?: Record<BacklitActor, number>,
+): Record<BacklitActor, number> {
+  const margin = backlitSpriteWidth("wall-e", H) / 2;
+  const run = Math.max(0, W - 2 * margin);
+  const wallX = actorXAt(t + WALL_E_TIME_OFFSET, margin, run);
+  const eveX = actorXAt(t + EVE_TIME_OFFSET, margin, run);
+  if (out) {
+    out["wall-e"] = wallX;
+    out.eve = eveX;
+    return out;
+  }
+  return { "wall-e": wallX, eve: eveX };
 }
 
 /** The x of an actor's centre at time `t` seconds, in pixels from the left of a W by H band. */
 export function backlitActorX(actor: BacklitActor, t: number, W: number, H: number): number {
-  return stage(t, W, H)[actor].x;
+  const margin = backlitSpriteWidth("wall-e", H) / 2;
+  const run = Math.max(0, W - 2 * margin);
+  return actorXAt(t + (actor === "eve" ? EVE_TIME_OFFSET : WALL_E_TIME_OFFSET), margin, run);
 }
 
 /**
@@ -150,31 +187,35 @@ export function paintBacklitActor(sprite: Canvas, actor: BacklitActor, t: number
   const { [actor]: who, hop } = stage(t, W, H);
   const x = sprite.width / 2;
   const r = Math.max(1, H / 110);
+  const near = Math.exp(-(((who.x - sunX) / (W * 0.45)) ** 2));
+  const rimDx = (Math.sign(sunX - who.x) || 1) * r;
+  const rimDy = -r * 0.6;
+  const eveY = actor === "eve" ? groundY - (16 + 3 * Math.sin((2 * Math.PI * EVE_BOBS * t) / BACKLIT_PERIOD_S) + hop) * sN : 0;
+  const eveLean = actor === "eve" ? 0.14 * who.squash - hop * 0.004 * who.facing : 0;
+
   // Rim light first: the silhouette once in RIM, nudged toward the sun; then the body over it.
-  for (const rim of [true, false]) {
+  for (let pass = 0; pass < 2; pass += 1) {
     p.save();
     let dx = 0;
     let dy = 0;
-    if (rim) {
-      const near = Math.exp(-(((who.x - sunX) / (W * 0.45)) ** 2));
+    if (pass === 0) {
       p.style.flat = RIM;
       p.style.opacity = 0.35 + 0.65 * near;
-      dx = (Math.sign(sunX - who.x) || 1) * r;
-      dy = -r * 0.6;
+      dx = rimDx;
+      dy = rimDy;
     } else {
       p.style.silhouette = SHADOW;
     }
     if (actor === "wall-e") {
       drawWallE(p, { x: x + dx, y: groundY + dy, s: sN, facing: who.facing, squash: who.squash, travel: who.travel });
     } else {
-      const bob = 3 * Math.sin((2 * Math.PI * EVE_BOBS * t) / BACKLIT_PERIOD_S);
       drawEve(p, {
         x: x + dx,
-        y: groundY - (16 + bob + hop) * sN + dy,
+        y: eveY + dy,
         s: sN,
         facing: who.facing,
         squash: who.squash,
-        lean: 0.14 * who.squash - hop * 0.004 * who.facing,
+        lean: eveLean,
       });
     }
     p.restore();

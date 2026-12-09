@@ -306,54 +306,77 @@ const backdropPlacement = getKittyImagePlacement(bandLines[0]);
 assert.ok(backdropPlacement && backdropPlacement.imageId === backdropId, "Pi registers the backdrop so fullscreen redraws reuse placements");
 
 const firstTick = band.tick();
-assert.ok(firstTick.startsWith("\x1b[?2026h") && firstTick.endsWith("\x1b[?2026l"), "every tick is wrapped in synchronized output");
-const transmitted = commandsOf(firstTick).filter((controls) => controls.startsWith("a=t,"));
+const syncSplit = (data) => {
+  const start = data.indexOf("\x1b[?2026h");
+  assert.ok(start !== -1 && data.endsWith("\x1b[?2026l"), "visible updates are wrapped in synchronized output");
+  return { preSync: data.slice(0, start), inSync: data.slice(start + 8, -8) };
+};
+const firstSplit = syncSplit(firstTick);
+assert.ok(!/a=[ap],/.test(firstSplit.preSync), "only offscreen uploads precede synchronized output");
+assert.ok(!/a=[tTf],/.test(firstSplit.inSync), "synchronized output holds no pixel uploads");
+const transmitted = commandsOf(firstSplit.preSync).filter((controls) => controls.startsWith("a=t,"));
 assert.equal(transmitted.length, backlit.BACKLIT_ACTORS.length, "the first tick sends each actor as an image of its own");
 assert.ok(transmitted.every((controls) => /^a=t,i=\d+,s=\d+,v=144,f=32,o=z,q=2,m=[01]$/.test(controls)), "an actor is as high as the band, compressed RGBA, and transmitted without a placement");
 const actorIds = transmitted.map((controls) => key(controls, "i"));
 const spriteWidths = transmitted.map((controls) => key(controls, "s"));
 assert.equal(new Set([backdropId, ...actorIds]).size, 3, "the backdrop and the actors are three images");
-const placed = commandsOf(firstTick).filter((controls) => controls.startsWith("a=p,"));
+const placed = commandsOf(firstSplit.inSync).filter((controls) => controls.startsWith("a=p,"));
 assert.deepEqual(placed.map((controls) => key(controls, "i")), actorIds, "each actor is placed in the tick that sends it");
 assert.ok(placed.every((controls, layer) => new RegExp(`^a=p,i=\\d+,p=1,P=${backdropId},H=\\d+,X=\\d+,r=4,z=${layer + 1},C=1,q=2$`).test(controls)), "an actor stands relative to the backdrop, over four rows, EVE in front, and no cursor moves");
 assert.ok(!kinds(firstTick).includes("a=a"), "a new image shows its first frame unasked");
 const heldPose = band.tick();
-assert.deepEqual(kinds(heldPose), ["a=p", "a=p"], "while a pose lasts a tick only moves the actors");
-assert.ok(heldPose.length < 220, "moving the actors takes a few bytes");
+assert.ok(heldPose === undefined || kinds(heldPose).every((k) => k === "a=p"), "while a pose lasts a tick only moves actors whose coordinates changed");
+if (heldPose) assert.ok(heldPose.length < 220, "moving the actors takes a few bytes");
 // Poses are staggered across ticks: EVE changes on tick 3, WALL-E on tick 5, never both at once.
 const evePose = band.tick();
-assert.deepEqual(kinds(evePose), ["a=p", "a=f", "a=a", "a=p"], "EVE updates its pose on its staggered tick");
-assert.deepEqual(commandsOf(evePose).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[1]},c=2,q=2`], "EVE selects its second frame");
-assert.deepEqual(kinds(band.tick()), ["a=p", "a=p"], "tick 4 only moves the actors");
+const eveSplit = syncSplit(evePose);
+assert.deepEqual(kinds(eveSplit.preSync), ["a=f"], "EVE uploads its new pose before synchronized output");
+assert.deepEqual(commandsOf(eveSplit.inSync).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[1]},c=2,q=2`], "EVE selects its second frame inside synchronized output");
+const tick4 = band.tick();
+assert.ok(tick4 === undefined || kinds(tick4).every((k) => k === "a=p"), "tick 4 only moves actors that shifted");
 const wallEPose = band.tick();
-assert.deepEqual(kinds(wallEPose), ["a=f", "a=a", "a=p", "a=p"], "WALL-E updates its pose on a separate tick");
+const wallESplit = syncSplit(wallEPose);
+assert.deepEqual(kinds(wallESplit.preSync), ["a=f"], "WALL-E uploads its new pose on a separate tick before synchronized output");
 for (const poseTick of [evePose, wallEPose]) {
   assert.ok(poseTick.split("\x1b_G").slice(1).every((chunk) => /^a=[fap],/.test(chunk)), "every continuation chunk of frame data repeats a=f, as the Kitty protocol requires");
 }
-const wallEFrame = commandsOf(wallEPose).find((controls) => controls.startsWith("a=f,"));
+const wallEFrame = commandsOf(wallESplit.preSync).find((controls) => controls.startsWith("a=f,"));
 assert.match(wallEFrame, /^a=f,i=\d+,x=\d+,y=\d+,s=\d+,v=\d+,f=32,o=z,q=2,m=[01]$/, "a frame is a rectangle laid on a transparent frame");
 assert.ok(key(wallEFrame, "s") < spriteWidths[0], "a frame carries only the pixels the actor covers");
-assert.deepEqual(commandsOf(wallEPose).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[0]},c=2,q=2`], "WALL-E selects its second frame");
+assert.deepEqual(commandsOf(wallESplit.inSync).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[0]},c=2,q=2`], "WALL-E selects its second frame inside synchronized output");
 
 // One loop sends every pose once. From then on the terminal holds the scene and a tick only names and places.
 while (band.ticks() < LOOP) band.tick();
 const heldLoop = [];
 for (let tick = 0; tick < LOOP; tick += 1) heldLoop.push(band.tick());
-assert.ok(heldLoop.every((commands) => !/a=[tTf],/.test(commands)), "a held loop sends no pixels");
-assert.ok(heldLoop.join("").length < LOOP * 220, "a held loop costs a few bytes per tick");
-assert.equal(Math.max(...heldLoop.flatMap((commands) => commandsOf(commands).filter((controls) => controls.startsWith("a=a,")).map((controls) => key(controls, "c")))), 240, "an actor holds twelve poses per second of the loop");
+const heldNonEmpty = heldLoop.filter((commands) => commands !== undefined);
+assert.ok(heldNonEmpty.every((commands) => !/a=[tTf],/.test(commands)), "a held loop sends no pixels");
+assert.ok(heldNonEmpty.join("").length < LOOP * 220, "a held loop costs a few bytes per tick");
+const heldPlacements = heldNonEmpty.flatMap((commands) => commandsOf(commands).filter((controls) => controls.startsWith("a=p,")));
+assert.ok(heldPlacements.length < LOOP * 2, "redundant placements are skipped when an actor stays at the same coordinates");
+assert.equal(Math.max(...heldNonEmpty.flatMap((commands) => commandsOf(commands).filter((controls) => controls.startsWith("a=a,")).map((controls) => key(controls, "c")))), 240, "an actor holds twelve poses per second of the loop");
 assert.deepEqual(commandsOf(heldLoop[2]).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[1]},c=2,q=2`], "the loop names EVE's cached frame on its staggered tick");
 assert.deepEqual(commandsOf(heldLoop[4]).filter((controls) => controls.startsWith("a=a,")), [`a=a,i=${actorIds[0]},c=2,q=2`], "the loop names WALL-E's cached frame on its staggered tick");
-for (const commands of heldLoop) {
-  commandsOf(commands).filter((controls) => controls.startsWith("a=p,")).forEach((controls, actor) => {
+for (const commands of heldNonEmpty) {
+  for (const controls of commandsOf(commands).filter((c) => c.startsWith("a=p,"))) {
+    const actor = actorIds.indexOf(key(controls, "i"));
     // Canvas pixels: a column is 18 wide, and X counts the 9 points of a cell.
     const left = key(controls, "H") * 18 + key(controls, "X") * 2;
     assert.ok(key(controls, "X") < 9 && left + spriteWidths[actor] <= 720, "an actor never leaves the backdrop, and its offset stays inside a cell");
-  });
+  }
 }
 const secondHeldLoop = [];
 for (let tick = 0; tick < 12; tick += 1) secondHeldLoop.push(band.tick());
 assert.deepEqual(secondHeldLoop, heldLoop.slice(0, 12), "the scene repeats exactly after one loop");
+
+// Multi-tick catch-up skips intermediate poses without rasterizing them.
+const catchup = scene.createHushWorkingSceneAnimation();
+catchup.setBackground(BG);
+catchup.render(40);
+catchup.tick();
+const jumped = catchup.tick(20);
+assert.equal(catchup.ticks(), 21, "catch-up advances by the requested number of ticks");
+assert.equal(commandsOf(jumped).filter((controls) => controls.startsWith("a=f,")).length, 2, "catch-up uploads only the landed pose per actor, not skipped intermediate poses");
 
 // Hiding between turns deletes only placements (d=i) and resumes without re-uploading any pixels.
 const hiddenAt = band.ticks();
@@ -363,10 +386,11 @@ assert.equal(band.ticks(), hiddenAt, "and keeps its time");
 assert.strictEqual(band.render(40), bandLines, "resuming at the same size reuses the registered backdrop line");
 const resumedHot = band.tick();
 assert.ok(!/a=[tTf],/.test(resumedHot), "resuming after hide uploads zero pixels");
+assert.equal(commandsOf(resumedHot).filter((controls) => controls.startsWith("a=p,")).length, 2, "resuming after hide re-places both actors");
 assert.equal(band.ticks(), hiddenAt + 1, "resuming from the tick it froze at");
 
 band.forgetActors();
-assert.deepEqual(kinds(band.tick()), ["a=t", "a=p", "a=t", "a=p"], "actors the terminal freed are sent again on the next tick");
+assert.deepEqual(kinds(band.tick()), ["a=t", "a=t", "a=p", "a=p"], "actors the terminal freed are sent again on the next tick");
 const frozenAt = band.ticks();
 assert.deepEqual(commandsOf(band.release()), [backdropId, ...actorIds].map((id) => `a=d,d=I,i=${id},q=2`), "release deletes every image and frees its data");
 assert.equal(band.tick(), undefined, "a released scene shows nothing");
@@ -374,10 +398,10 @@ assert.equal(band.ticks(), frozenAt, "and keeps its time");
 const resumedLines = band.render(40);
 assert.notStrictEqual(resumedLines, bandLines, "after release the next working period builds a fresh backdrop line");
 assert.deepEqual(resumedLines, bandLines, "with the same backdrop bytes");
-assert.deepEqual(kinds(band.tick()), ["a=t", "a=p", "a=t", "a=p"], "and re-sends the actors from cache");
+assert.deepEqual(kinds(band.tick()), ["a=t", "a=t", "a=p", "a=p"], "and re-sends the actors from cache");
 assert.equal(band.ticks(), frozenAt + 1, "resuming from the tick it froze at");
 assert.notStrictEqual(band.render(60), resumedLines, "a resize transmits a new backdrop");
-assert.deepEqual(kinds(band.tick()), ["a=t", "a=p", "a=t", "a=p"], "and new actors, since the poses belong to the old size");
+assert.deepEqual(kinds(band.tick()), ["a=t", "a=t", "a=p", "a=p"], "and new actors, since the poses belong to the old size");
 band.render(40);
 const twin = scene.createHushWorkingSceneAnimation();
 twin.setBackground(BG);
@@ -480,13 +504,13 @@ assert.equal(renderRequests, 1, "the reported background requests one Pi render"
 assert.equal(colorQueries, 1, "the first widget queries terminal colors once");
 assert.deepEqual(cornerPixel(pngOf(widget.render(40)[0])), BG, "the widget paints over the reported background");
 await ticksElapsed(6);
-assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=p", "a=t", "a=p"], "the first tick writes the actors straight to the terminal");
-assert.ok(terminalWrites.length >= 2 && terminalWrites.every((data) => data.startsWith("\x1b[?2026h\x1b_Ga=")), "ticks write synchronized Kitty commands");
+assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=t", "a=p", "a=p"], "the first tick writes the actors straight to the terminal");
+assert.ok(terminalWrites.length >= 2 && terminalWrites.every((data) => data.includes("\x1b[?2026h\x1b_Ga=") && data.endsWith("\x1b[?2026l")), "ticks write synchronized Kitty commands");
 assert.equal(renderRequests, 1, "ticks never request a Pi render");
 terminalWrites.length = 0;
 widgetTui.fullRedraws += 1;
 await ticksElapsed(6);
-assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=p", "a=t", "a=p"], "after a main-screen full redraw the next tick re-sends the actors");
+assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=t", "a=p", "a=p"], "after a main-screen full redraw the next tick re-sends the actors");
 assert.ok(terminalWrites.slice(1).every((data) => !data.includes("a=t,")), "once");
 assert.equal(renderRequests, 1, "the backdrop needs no render of its own: Pi's redraw carried its line");
 terminalWrites.length = 0;
@@ -514,18 +538,31 @@ const fsAnim = scene.createHushWorkingSceneAnimation();
 let fsReply = { background: { r: 35, g: 33, b: 54 } };
 const fsTui = fakeFullscreenTui(fsReply, schemeListeners);
 fsTui.queryTerminalColors = async () => { colorQueries += 1; return fsReply; };
+const origFsWrite = fsTui.terminal.write;
 const fsWidget = scene.createHushWorkingSceneWidget(fsTui, fsAnim);
 await new Promise((resolve) => setImmediate(resolve));
 fsWidget.render(40);
 fsTui.uploadedKittyImages.set(fsAnim.backdropId(), { transmissionGeneration: 1 });
 await ticksElapsed(5);
-assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=p", "a=t", "a=p"], "fullscreen first tick uploads actors");
+assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=t", "a=p", "a=p"], "fullscreen first tick uploads actors");
+terminalWrites.length = 0;
+// When TuiAltScreen clears all placements (a=d,d=a) and re-places the backdrop, actors are spliced atomically.
+const piRedrawFrame = `\x1b[?2026h\x1b_Ga=d,d=a,q=2\x1b\\\x1b[20;1H\x1b_Ga=p,q=2,C=1,c=40,r=4,i=${fsAnim.backdropId()}\x1b\\\x1b[?2026l`;
+fsTui.terminal.write(piRedrawFrame);
+assert.equal(terminalWrites.length, 1, "atomic splice emits a single write");
+assert.ok(terminalWrites[0].endsWith("\x1b[?2026l"), "atomic splice preserves synchronized output end");
+assert.equal(
+  commandsOf(terminalWrites[0]).filter((c) => c.startsWith("a=p,") && c.includes(`P=${fsAnim.backdropId()}`)).length,
+  2,
+  "atomic splice restores both actors in the same frame as the backdrop",
+);
 terminalWrites.length = 0;
 fsTui.fullRedraws += 1;
 await ticksElapsed(5);
 assert.ok(terminalWrites.length >= 2 && terminalWrites.every((data) => !data.includes("a=t,")), "fullscreen fullRedraw keeps actors alive without re-uploading");
 terminalWrites.length = 0;
 fsWidget.dispose();
+assert.strictEqual(fsTui.terminal.write, origFsWrite, "dispose restores the original terminal.write function");
 assert.deepEqual(commandsOf(terminalWrites.join("")).map((c) => c.slice(0, 7)), ["a=d,d=i", "a=d,d=i", "a=d,d=i"], "fullscreen dispose deletes placements only (d=i)");
 assert.equal(schemeListeners.size, 0, "dispose unsubscribes from color scheme notifications");
 terminalWrites.length = 0;
@@ -547,7 +584,7 @@ terminalWrites.length = 0;
 const fsAfterSuspend = scene.createHushWorkingSceneWidget(fsTui, fsAnim);
 fsAfterSuspend.render(40);
 await ticksElapsed(4);
-assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=p", "a=t", "a=p"], "cleared fullscreen uploads trigger actor re-upload on resume");
+assert.deepEqual(kinds(terminalWrites[0]), ["a=t", "a=t", "a=p", "a=p"], "cleared fullscreen uploads trigger actor re-upload on resume");
 fsAfterSuspend.dispose();
 
 const silent = scene.createHushWorkingSceneAnimation();
@@ -597,7 +634,7 @@ for (const resetBetween of [false, true]) {
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(renderRequests, 1, "the active widget's own answer requests the render for the reported background");
   assert.deepEqual(cornerPixel(pngOf(activeWidget.render(40)[0])), BG, "the active widget paints over its reported background");
-  assert.match(shared.tick(), /^\x1b\[\?2026h\x1b_Ga=t,/, "the active widget animates after its own reply");
+  assert.match(shared.tick(), /^\x1b_Ga=t,.*\x1b\[\?2026h\x1b_Ga=p,.*\x1b\[\?2026l$/, "the active widget animates after its own reply");
   activeWidget.dispose();
 }
 

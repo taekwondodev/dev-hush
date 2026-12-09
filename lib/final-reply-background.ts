@@ -61,12 +61,15 @@ function finalReplyBackground(theme: Theme): string {
 // program status (OSC 7501) the terminal holds. The markers therefore stay in
 // front of the background.
 const ZONE_MARKERS = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
+const BG_RESET_RE = /\x1b\[(?:0|49)?m/g;
 
 function withBackground(line: string, width: number, bg: string): string {
-  const markers = ZONE_MARKERS.exec(line)?.[0] ?? "";
-  const text = line.slice(markers.length);
-  const padded = text + " ".repeat(Math.max(0, width - visibleWidth(text)));
-  return markers + bg + padded.replace(/\x1b\[(?:0|49)?m/g, (match) => match + bg) + "\x1b[49m";
+  const markers = line.startsWith("\x1b]133;") ? (ZONE_MARKERS.exec(line)?.[0] ?? "") : "";
+  const text = markers.length > 0 ? line.slice(markers.length) : line;
+  const padCount = width - visibleWidth(text);
+  const padded = padCount > 0 ? text + " ".repeat(padCount) : text;
+  const painted = padded.includes("\x1b[") ? padded.replace(BG_RESET_RE, `$&${bg}`) : padded;
+  return `${markers}${bg}${painted}\x1b[49m`;
 }
 
 // currentTheme returns undefined outside a TUI session; those renders stay stock.
